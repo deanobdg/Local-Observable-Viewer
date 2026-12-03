@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Observable Profile Viewer</title>
+<style>
+  :root { color-scheme: dark; --bg:#101318; --panel:#191f29; --panel2:#202938; --line:#303b4b; --text:#e7edf5; --muted:#9aa8ba; --accent:#60a5fa; --good:#34d399; --warn:#fbbf24; --bad:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:1600px; margin:0 auto; }
+  h1 { margin:0 0 4px; font-size:clamp(22px,3vw,30px); }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+  .field { display:flex; flex-direction:column; gap:5px; min-width:150px; flex:1; }
+  .field.search { flex:2; min-width:220px; }
+  label { color:var(--muted); font-size:12px; }
+  input,select,button { color:var(--text); background:#111722; border:1px solid #3a4658; border-radius:7px; padding:9px 11px; font:inherit; min-height:38px; }
+  input[type=file] { max-width:100%; }
+  button { cursor:pointer; background:#2459a6; border-color:#3675ce; font-weight:600; }
+  button:hover { filter:brightness(1.15); }
+  button.secondary { background:#293445; border-color:#46556a; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin:16px 0; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .stat .value { display:block; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .stat .label { color:var(--muted); font-size:12px; }
+  .toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin:14px 0; }
+  .tabs { display:flex; gap:8px; }
+  .tab { background:var(--panel); border-color:var(--line); }
+  .tab.active { background:#1e477e; border-color:#4389e8; }
+  .table-wrap { overflow:auto; border:1px solid var(--line); border-radius:10px; }
+  table { width:100%; border-collapse:collapse; min-width:850px; background:var(--panel); }
+  th,td { padding:10px 12px; border-bottom:1px solid #2a3442; text-align:left; white-space:nowrap; }
+  th { position:sticky; top:0; background:#222c3a; color:#c4d0df; font-size:12px; letter-spacing:.02em; }
+  th button { min-height:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; }
+  th button:hover { color:white; }
+  tbody tr:hover { background:#222c3a; }
+  tbody tr:last-child td { border-bottom:0; }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .high { color:var(--bad); font-weight:700; }
+  .medium { color:var(--warn); font-weight:600; }
+  .muted { color:var(--muted); }
+  .small-btn { min-height:27px; padding:4px 8px; font-size:12px; background:#17664f; border-color:#218566; }
+  .actions { display:flex; gap:6px; }
+  .status { color:var(--muted); min-height:22px; margin-top:10px; }
+  .empty { padding:28px; text-align:center; color:var(--muted); }
+  .pagination { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:12px; color:var(--muted); }
+  .pagination button { min-height:32px; padding:5px 10px; }
+  @media (max-width:650px) { body { padding:14px; } .controls { align-items:stretch; } .field { min-width:100%; } .toolbar { align-items:flex-start; flex-direction:column; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Local Observable Profile Viewer</h1>
+  <p class="sub">Inspect Minecraft Observable profile JSON locally. Your file is read in this browser and is not uploaded.</p>
+
+  <section class="panel">
+    <div class="controls">
+      <div class="field"><label for="fileInput">Observable JSON file</label><input type="file" id="fileInput" accept=".json,application/json"></div>
+      <div class="field"><label for="dimensionSelect">Dimension</label><select id="dimensionSelect"><option value="ALL">All dimensions</option></select></div>
+      <div class="field"><label for="categorySelect">Category</label><select id="categorySelect"><option value="ALL">All categories</option></select></div>
+      <div class="field search"><label for="searchInput">Search</label><input id="searchInput" type="search" placeholder="Type, category, dimension, entity ID…"></div>
+      <div class="field" style="flex:0 0 125px"><label for="pageSize">Rows per page</label><select id="pageSize"><option>50</option><option selected>100</option><option>250</option><option>500</option></select></div>
+      <button id="exportBtn" class="secondary" disabled>Export filtered CSV</button>
+    </div>
+    <div class="status" id="status" role="status" aria-live="polite">Choose an Observable JSON file to begin.</div>
+  </section>
+
+  <section class="stats" aria-label="Profile statistics">
+    <div class="stat"><span class="value" id="statEntries">—</span><span class="label">Matching entries</span></div>
+    <div class="stat"><span class="value" id="statTypes">—</span><span class="label">Unique types</span></div>
+    <div class="stat"><span class="value" id="statRate">—</span><span class="label">Combined rate (ms/t)</span></div>
+    <div class="stat"><span class="value" id="statTicks">—</span><span class="label">Total ticks recorded</span></div>
+  </section>
+
+  <div class="toolbar">
+    <div class="tabs" role="tablist" aria-label="Display mode">
+      <button class="tab active" data-view="individual" role="tab" aria-selected="true">Individual entries</button>
+      <button class="tab secondary" data-view="grouped" role="tab" aria-selected="false">Grouped by type</button>
+    </div>
+    <span class="muted" id="resultInfo">No data loaded</span>
+  </div>
+  <div id="tableContainer" class="table-wrap"><div class="empty">Load a JSON file to view Observable entries.</div></div>
+  <div class="pagination" id="pagination" hidden>
+    <button class="secondary" id="prevPage">Previous</button><span id="pageInfo"></span><button class="secondary" id="nextPage">Next</button>
+  </div>
+</main>
+<script>
+'use strict';
+let allEntries = [];
+let currentView = 'individual';
+let sortCol = 'rateUs';
+let sortAsc = false;
+let currentPage = 1;
+
+const $ = id => document.getElementById(id);
+const number = value => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+const fmt = (value, digits = 2) => number(value).toLocaleString(undefined, {maximumFractionDigits:digits, minimumFractionDigits:digits});
+const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+
+$('fileInput').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  $('status').textContent = `Reading ${file.name}…`;
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    parseObservableData(data);
+    $('status').textContent = `Loaded ${file.name} (${(file.size / 1024).toFixed(1)} KB). Data stays in this browser.`;
+  } catch (error) {
+    allEntries = [];
+    updateFilters();
+    render();
+    $('status').textContent = `Could not load file: ${error.message}`;
+  }
+});
+
+['dimensionSelect','categorySelect','searchInput','pageSize'].forEach(id => $(id).addEventListener(id === 'searchInput' ? 'input' : 'change', () => { currentPage = 1; render(); }));
+
+document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => {
+  currentView = tab.dataset.view;
+  sortCol = currentView === 'grouped' ? 'totalUs' : 'rateUs';
+  sortAsc = false;
+  currentPage = 1;
+  document.querySelectorAll('.tab').forEach(t => {
+    const active = t === tab;
+    t.classList.toggle('active', active);
+    t.classList.toggle('secondary', !active);
+    t.setAttribute('aria-selected', String(active));
+  });
+  render();
+}));
+
+function parseObservableData(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Expected a JSON object at the top level.');
+  }
+
+  const parsed = [];
+  const dimensions = new Set();
+  const categories = new Set();
+
+  // Observable stores profiling categories (such as entities and blocks)
+  // as dimension-to-entry-array maps. Other top-level data, notably
+  // "traces" and "ticks", is metadata and must not become a category.
+  for (const [category, dimMap] of Object.entries(data)) {
+    if (!dimMap || typeof dimMap !== 'object' || Array.isArray(dimMap)) continue;
+
+    for (const [dimension, items] of Object.entries(dimMap)) {
+      if (!Array.isArray(items)) continue;
+
+      // A real profiling entry has timing data and an identifiable type.
+      // This prevents traces.children (and other structural arrays) from
+      // being mistaken for a dimension, without restricting modded IDs.
+      const entries = items.filter(item =>
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item) &&
+        Number.isFinite(Number(item.rate)) &&
+        Number.isFinite(Number(item.ticks)) &&
+        (typeof item.type === 'string' || typeof item.className === 'string')
+      );
+
+      if (entries.length === 0) continue;
+
+      dimensions.add(dimension);
+      categories.add(category);
+
+      for (const item of entries) {
+        const rateNs = number(item.rate);
+        const ticks = number(item.ticks);
+        const pos = item.position && typeof item.position === 'object' ? item.position : null;
+        const coords = pos && ['x','y','z'].every(k => Number.isFinite(Number(pos[k])))
+          ? {x:number(pos.x), y:number(pos.y), z:number(pos.z)} : null;
+
+        parsed.push({
+          category,
+          dimension,
+          type: String(item.type ?? item.className ?? 'unknown'),
+          rateUs: rateNs / 1000,
+          ticks,
+          totalMs: (rateNs * ticks) / 1e6,
+          pos: coords,
+          id: String(item.entityId ?? '')
+        });
+      }
+    }
+  }
+
+  if (!parsed.length) {
+    throw new Error('No Observable profiling entries were found. Expected category → dimension → arrays of entries containing rate, ticks, and type data.');
+  }
+
+  allEntries = parsed;
+  updateFilters([...dimensions].sort(), [...categories].sort());
+  currentPage = 1;
+  render();
+}
+
+function updateFilters(dimensions = [], categories = []) {
+  for (const [id, values, label] of [['dimensionSelect', dimensions, 'All dimensions'], ['categorySelect', categories, 'All categories']]) {
+    const select = $(id);
+    // These counts represent available filter choices, not profiling rows.
+    select.replaceChildren(new Option(`${label} (${values.length})`, 'ALL'));
+    values.forEach(value => select.add(new Option(value, value)));
+  }
+}
+
+function getFiltered() {
+  const dim = $('dimensionSelect').value;
+  const category = $('categorySelect').value;
+  const query = $('searchInput').value.toLowerCase().trim();
+  return allEntries.filter(item => {
+    if (dim !== 'ALL' && item.dimension !== dim) return false;
+    if (category !== 'ALL' && item.category !== category) return false;
+    if (query && ![item.type, item.category, item.dimension, item.id].some(v => v.toLowerCase().includes(query))) return false;
+    return true;
+  });
+}
+
+function setSort(col) {
+  if (sortCol === col) sortAsc = !sortAsc;
+  else { sortCol = col; sortAsc = false; }
+  currentPage = 1;
+  render();
+}
+function sortedItems(items) {
+  return [...items].sort((a,b) => {
+    const x = a[sortCol] ?? '', y = b[sortCol] ?? '';
+    const result = typeof x === 'string' ? String(x).localeCompare(String(y)) : number(x) - number(y);
+    return sortAsc ? result : -result;
+  });
+}
+function sortButton(label, col, numeric = false) {
+  const marker = sortCol === col ? (sortAsc ? ' ↑' : ' ↓') : '';
+  return `<th class="${numeric ? 'num' : ''}"><button type="button" data-sort="${col}" aria-label="Sort by ${label}">${label}${marker}</button></th>`;
+}
+function rateClass(rate) { return rate > 100 ? 'high' : rate > 40 ? 'medium' : ''; }
+function copyText(text, button) {
+  const done = () => { const old = button.textContent; button.textContent = 'Copied!'; setTimeout(() => button.textContent = old, 1100); };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const area = document.createElement('textarea'); area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+  document.body.append(area); area.select();
+  try { if (document.execCommand('copy')) done(); else $('status').textContent = 'Clipboard access was blocked by the browser.'; }
+  catch { $('status').textContent = 'Clipboard access was blocked by the browser.'; }
+  area.remove();
+}
+function render() {
+  const filtered = getFiltered();
+  const totalUs = filtered.reduce((sum, item) => sum + item.rateUs, 0);
+  const types = new Set(filtered.map(item => item.type));
+  const ticks = filtered.reduce((sum, item) => sum + item.ticks, 0);
+  $('statEntries').textContent = filtered.length.toLocaleString();
+  $('statTypes').textContent = types.size.toLocaleString();
+  $('statRate').textContent = fmt(totalUs / 1000, 3);
+  $('statTicks').textContent = Math.round(ticks).toLocaleString();
+  $('resultInfo').textContent = `${filtered.length.toLocaleString()} matching entries · ${currentView === 'individual' ? 'individual view' : 'grouped view'}`;
+  $('exportBtn').disabled = filtered.length === 0;
+  const container = $('tableContainer');
+  if (!filtered.length) {
+    container.innerHTML = `<div class="empty">${allEntries.length ? 'No entries match the current filters.' : 'Load a JSON file to view Observable entries.'}</div>`;
+    $('pagination').hidden = true;
+    return;
+  }
+
+  let headers, displayItems, renderRow;
+  if (currentView === 'individual') {
+    displayItems = sortedItems(filtered);
+    headers = `<tr>${sortButton('Type','type')}${sortButton('Category','category')}${sortButton('Dimension','dimension')}${sortButton('Avg time (µs/t)','rateUs',true)}${sortButton('Ticks','ticks',true)}${sortButton('Entity ID','id')}<th>Coordinates</th><th>Actions</th></tr>`;
+    renderRow = item => {
+      const coords = item.pos ? `${item.pos.x}, ${item.pos.y}, ${item.pos.z}` : '—';
+      const tp = item.pos ? `/execute in ${item.dimension} run tp @s ${item.pos.x} ${item.pos.y} ${item.pos.z}` : '';
+      return `<tr><td>${escapeHTML(item.type)}</td><td>${escapeHTML(item.category)}</td><td>${escapeHTML(item.dimension)}</td><td class="num ${rateClass(item.rateUs)}">${fmt(item.rateUs)} µs/t</td><td class="num">${fmt(item.ticks,0)}</td><td>${escapeHTML(item.id || '—')}</td><td>${escapeHTML(coords)}</td><td><div class="actions">${item.pos ? `<button class="small-btn" data-copy="${escapeHTML(tp)}">Copy TP</button><button class="small-btn secondary" data-copy="${escapeHTML(coords)}">Copy XYZ</button>` : '—'}</div></td></tr>`;
+    };
+  } else {
+    const map = new Map();
+    for (const item of filtered) {
+      const key = JSON.stringify([item.type,item.category]);
+      if (!map.has(key)) map.set(key,{type:item.type,category:item.category,count:0,totalUs:0,totalTicks:0});
+      const group = map.get(key); group.count++; group.totalUs += item.rateUs; group.totalTicks += item.ticks;
+    }
+    displayItems = [...map.values()].map(g => ({...g,avgUs:g.totalUs/g.count}));
+    displayItems = sortedItems(displayItems);
+    headers = `<tr>${sortButton('Type','type')}${sortButton('Category','category')}${sortButton('Instances','count',true)}${sortButton('Combined rate','totalUs',true)}${sortButton('Average / instance','avgUs',true)}${sortButton('Total ticks','totalTicks',true)}</tr>`;
+    renderRow = g => `<tr><td>${escapeHTML(g.type)}</td><td>${escapeHTML(g.category)}</td><td class="num">${g.count.toLocaleString()}</td><td class="num ${rateClass(g.totalUs)}">${fmt(g.totalUs)} µs/t (${fmt(g.totalUs/1000,3)} ms/t)</td><td class="num">${fmt(g.avgUs)} µs/t</td><td class="num">${fmt(g.totalTicks,0)}</td></tr>`;
+  }
+  const pageSize = Number($('pageSize').value);
+  const pageCount = Math.max(1, Math.ceil(displayItems.length / pageSize));
+  currentPage = Math.min(currentPage, pageCount);
+  const start = (currentPage - 1) * pageSize;
+  const rows = displayItems.slice(start, start + pageSize).map(renderRow).join('');
+  container.innerHTML = `<table><thead>${headers}</thead><tbody>${rows}</tbody></table>`;
+  $('pagination').hidden = displayItems.length <= pageSize;
+  $('pageInfo').textContent = `Page ${currentPage} of ${pageCount} · ${displayItems.length.toLocaleString()} rows`;
+  $('prevPage').disabled = currentPage <= 1;
+  $('nextPage').disabled = currentPage >= pageCount;
+}
+
+$('tableContainer').addEventListener('click', event => {
+  const sort = event.target.closest('[data-sort]');
+  if (sort) { setSort(sort.dataset.sort); return; }
+  const copy = event.target.closest('[data-copy]');
+  if (copy) copyText(copy.dataset.copy, copy);
+});
+$('prevPage').addEventListener('click', () => { currentPage--; render(); });
+$('nextPage').addEventListener('click', () => { currentPage++; render(); });
+$('exportBtn').addEventListener('click', () => {
+  const data = getFiltered();
+  const columns = ['type','category','dimension','rateUs','ticks','id','x','y','z'];
+  const quote = value => `"${String(value ?? '').replace(/"/g,'""')}"`;
+  const lines = [columns.join(','), ...data.map(item => [item.type,item.category,item.dimension,item.rateUs,item.ticks,item.id,item.pos?.x ?? '',item.pos?.y ?? '',item.pos?.z ?? ''].map(quote).join(','))];
+  const blob = new Blob([lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
+  const url = URL.createObjectURL(blob); const a = document.createElement('a');
+  a.href = url; a.download = 'observable-filtered.csv'; a.click(); URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
